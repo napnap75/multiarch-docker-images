@@ -217,7 +217,7 @@ Acceptance criteria:
 - Given a field edit is saved, when the record is persisted, then a `corrected` event is appended whose `before`/`after` diff (section-4 format) carries the changed fields only; `file_key` and `status` do not appear since they did not change.
 - Given a save where no declared field actually changed, when the hook runs, then no event is appended.
 - Given the save also changes the status, when the hook runs, then the status rules of US-23 apply on their own: `processed` → `validated` appends a separate `validated` event, `validated` → `processed` a separate `reprocessed` event, anything else is refused.
-- Given a `pending` document, when fields are edited this way, then it stays `pending` and its object stays in the pending prefix; leaving the review queue requires the full correction of the review dashboard (US-36), whose form shows all fields and the resulting name before saving.
+- Given a `pending` document, when fields are edited this way, then it stays `pending` and its object stays in the pending prefix; it can leave the review queue through a successful rules re-run (US-46) or the full correction of the review dashboard (US-36), whose form shows all fields and the resulting name before saving.
 
 ### US-23 — Validate or reopen a document from the standard PocketBase UI
 
@@ -229,7 +229,7 @@ Acceptance criteria:
 
 - Given a `processed` document, when I set its status to `validated` in the collections UI and save, then the update hook appends a `validated` event with the section-4 payload (snapshots carrying the status change alone) and persists the new status.
 - Given a `validated` document, when I set its status back to `processed` and save, then the update hook appends a `reprocessed` event with the same payload shape and persists the new status; no re-filing occurs and the `file_key` is untouched.
-- Given any update that tries a status change other than the allowed transitions (`processed`→`validated`, `validated`→`processed` — anything touching `pending` included), when the hook runs, then the save is refused with an explicit error.
+- Given a direct status update that tries a transition other than the allowed ones (`processed`→`validated`, `validated`→`processed` — anything touching `pending` included), when the hook runs, then the save is refused with an explicit error. The dedicated rules re-run action is separate and may move a pending document to `processed` when classification succeeds (US-46).
 - Given a status change to `validated`, when no field changed, then no re-filing occurs and the `file_key` is untouched.
 
 ### US-24 — Delete a document and its S3 object together
@@ -400,10 +400,10 @@ so that a change of the rules applies to a handful of already classified documen
 Acceptance criteria:
 
 - Given the list, when a selection exists, then a re-run button, placed next to the re-file action, triggers the full re-classification of the selected documents after a confirmation.
-- Given a selected document, when the action reaches it, then it runs through `POST /api/archivist/documents/rerun/{id}`: the stored pages are re-classified by the active configuration (the same engine as the import), the declared fields are replaced by the proposal (a field the rules no longer produce is unset), the status goes back to `processed` like at import, and the object is re-filed under the rendered template like US-43 (conflict suffix on collision, copy first, existence verified, source removed), the record save and the `corrected` event carrying the full diff (fields, `file_key`, status) committing in one transaction, with a best-effort S3 rollback when the save fails.
+- Given a selected document, when the action reaches it, then it runs through `POST /api/archivist/documents/{id}/rerun`: the stored pages are re-classified by the active configuration (the same engine as the import), the declared fields are replaced by the proposal (a field the rules no longer produce is unset), the status goes back to `processed` like at import, and the object is re-filed under the rendered template like US-43 (conflict suffix on collision, copy first, existence verified, source removed), the record save and the `corrected` event carrying the full diff (fields, `file_key`, status) committing in one transaction, with a best-effort S3 rollback when the save fails.
 - Given a document whose new classification has errors (mandatory field missing, rule error, unknown template, render failure), when the action reaches it, then the document is left untouched — no field change, no move, no event — and reported as skipped with the reason; a skip is not an error.
 - Given a document whose re-classification changes nothing, when the action reaches it, then nothing moves or is written (`unchanged`), and the summary counts it.
-- Given a `pending` document in the selection, when the action reaches it, then the route refuses it: review-queue documents are never moved (US-43).
+- Given a `pending` document in the selection whose stored pages can now be classified successfully, when the action reaches it, then it is re-filed and its status becomes `processed`; if classification still has errors, it remains untouched in the review queue and is reported as skipped.
 - Given the action runs, when it finishes, then the summary shows the updated, unchanged, skipped and failed counts, one failure does not stop the rest, and the selection is cleared.
 - Given an unauthenticated client, when it calls the route, then it is refused.
 
