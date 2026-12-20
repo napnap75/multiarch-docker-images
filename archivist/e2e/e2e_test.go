@@ -1728,26 +1728,63 @@ func TestE2E(t *testing.T) {
 		skipRec := addDirectRecord(t, "files/old/RerunSkipped.pdf", skipHash, "validated",
 			map[string]any{"documentType": "Carnet",
 				"pages": []string{"aucune regle ici"}})
-		pendingHash := putPDF(t, "files/old/PendingRerun.pdf", "BRED", "Releve de compte", "Date : 15/07/2026", "Compte Thomas")
-		pendingRec := addDirectRecord(t, "files/old/PendingRerun.pdf", pendingHash, "pending",
+		pendingHash := putPDF(t, "pending/PendingRerun.pdf", "BRED", "Releve de compte", "Date : 15/07/2026", "Compte Thomas")
+		pendingRec := addDirectRecord(t, "pending/PendingRerun.pdf", pendingHash, "pending",
 			map[string]any{"emittingCompany": "BRED",
 				"pages": []string{"BRED\nReleve de compte\nDate : 15/07/2026\nCompte Thomas"}})
+		skipPendingHash := putPDF(t, "pending/PendingRerunSkipped.pdf", "aucune regle ici pour le document pending")
+		skipPendingRec := addDirectRecord(t, "pending/PendingRerunSkipped.pdf", skipPendingHash, "pending",
+			map[string]any{"documentType": "Carnet",
+				"pages": []string{"aucune regle ici pour le document pending"}})
 
 		// Unauthenticated calls are refused, like every application route.
 		status, out := unauth(t, http.MethodPost, "/api/archivist/documents/"+rec["id"].(string)+"/rerun", nil)
 		if status != 403 {
 			t.Fatalf("unauthenticated rerun: status %d: %v", status, out)
 		}
-		// A pending document stays in the review queue (US-43).
-		status, out = call(t, http.MethodPost, "/api/archivist/documents/"+pendingRec["id"].(string)+"/rerun", nil)
-		if status != 400 {
-			t.Fatalf("pending rerun: status %d: %v", status, out)
+		// Pending documents whose new classification still fails remain
+		// untouched in the review queue.
+		status, out = call(t, http.MethodPost, "/api/archivist/documents/"+skipPendingRec["id"].(string)+"/rerun", nil)
+		if status != 200 || out["outcome"] != "skipped" || out["reason"] == "" {
+			t.Fatalf("unclassifiable pending rerun: status %d: %v", status, out)
 		}
-		if got := oneRecord(t, "documents", "(id='"+pendingRec["id"].(string)+"')")["status"]; got != "pending" {
-			t.Fatalf("pending status changed: %v", got)
+		if !s3Exists(t, "pending/PendingRerunSkipped.pdf") {
+			t.Fatal("a skipped pending rerun must not move the object")
+		}
+		skippedPendingDoc := oneRecord(t, "documents", "(id='"+skipPendingRec["id"].(string)+"')")
+		if skippedPendingDoc["status"] != "pending" || skippedPendingDoc["file_key"] != "pending/PendingRerunSkipped.pdf" {
+			t.Fatalf("skipped pending document changed: status %v, file_key %v", skippedPendingDoc["status"], skippedPendingDoc["file_key"])
+		}
+		if evs := eventsOf(t, skipPendingRec["id"].(string)); len(evs) != 0 {
+			t.Fatalf("a skipped pending rerun appended %d event(s)", len(evs))
 		}
 
-		// A proposal with errors leaves the document untouched (skipped).
+		// A pending document is reclassified and moved when the current
+		// rules can now classify its stored pages.
+		status, out = call(t, http.MethodPost, "/api/archivist/documents/"+pendingRec["id"].(string)+"/rerun", nil)
+		if status != 200 || out["outcome"] != "updated" {
+			t.Fatalf("pending rerun: status %d: %v", status, out)
+		}
+		pendingTarget := "files/BRED/2026-07_Releve de compte_Thomas.pdf"
+		if out["target"] != pendingTarget {
+			t.Fatalf("pending rerun target = %v, want %s", out["target"], pendingTarget)
+		}
+		if !s3Exists(t, pendingTarget) || s3Exists(t, "pending/PendingRerun.pdf") {
+			t.Fatal("the successfully reclassified pending object was not moved")
+		}
+		pendingDoc := oneRecord(t, "documents", "(id='"+pendingRec["id"].(string)+"')")
+		if pendingDoc["status"] != "processed" || pendingDoc["file_key"] != pendingTarget {
+			t.Fatalf("pending document after rerun = status %v, file_key %v", pendingDoc["status"], pendingDoc["file_key"])
+		}
+		pendingEvent := eventPayloadOfType(t, eventsOf(t, pendingRec["id"].(string)), "corrected")
+		pendingBefore, _ := pendingEvent["before"].(map[string]any)
+		pendingAfter, _ := pendingEvent["after"].(map[string]any)
+		if pendingBefore["status"] != "pending" || pendingAfter["status"] != "processed" ||
+			pendingAfter["file_key"] != pendingTarget {
+			t.Fatalf("pending corrected payload = %v", pendingEvent)
+		}
+
+		// A proposal with errors leaves a classified document untouched (skipped).
 		status, out = call(t, http.MethodPost, "/api/archivist/documents/"+skipRec["id"].(string)+"/rerun", nil)
 		if status != 200 || out["outcome"] != "skipped" || out["reason"] == "" {
 			t.Fatalf("rerun of a document the rules cannot classify: status %d: %v", status, out)

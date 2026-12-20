@@ -540,13 +540,13 @@ async function applyRefile() {
 // then the re-filing of the refile route, one request per document; the
 // fields are replaced by the rule proposal, the status goes back to
 // processed, an unchanged proposal counts as unchanged, a proposal with
-// errors leaves the document untouched (skipped), a pending document is
-// refused, and one failure never stops the rest.
+// errors leaves the document untouched (skipped), and one failure never
+// stops the rest.
 async function applyRerun() {
   var ids = Object.keys(state.selected);
   if (!ids.length) { alert("Aucun document sélectionné."); return; }
   if (!confirm("Relancer l'ensemble des règles pour " + ids.length + " document(s) ?\n" +
-    "Les champs seront remplacés par ce que produisent les règles actuelles, le fichier sera re-filé et son statut repassera à « processed » ; un document dont la nouvelle classification est en erreur est ignoré, les documents pending sont refusés.")) return;
+    "Les champs seront remplacés par ce que produisent les règles actuelles, le fichier sera re-filé et son statut repassera à « processed » ; un document dont la nouvelle classification est en erreur reste inchangé et est ignoré.")) return;
   setBulkResult("…");
   var updated = 0;
   var unchanged = 0;

@@ -401,8 +401,8 @@ func handleCorrect(re *core.RequestEvent, cfg *config.Config, s3 *storage.Client
 
 // handleRerun re-runs the whole rule engine on one document chosen from
 // the list page (US-46): the classification of the import, re-evaluated
-// from the stored pages, then the re-filing of RefileOne. Pending
-// documents are refused: they stay in the review queue (US-43).
+// from the stored pages, then the re-filing of RefileOne. A pending
+// document leaves the review queue only when the current rules classify it.
 func handleRerun(re *core.RequestEvent, cfg *config.Config, s3 *storage.Client) error {
 	if !re.HasSuperuserAuth() {
 		return re.ForbiddenError("superusers only", nil)
@@ -410,9 +410,6 @@ func handleRerun(re *core.RequestEvent, cfg *config.Config, s3 *storage.Client) 
 	record, err := re.App.FindRecordById("documents", re.Request.PathValue("id"))
 	if err != nil {
 		return re.JSON(404, map[string]any{"message": "document not found"})
-	}
-	if record.GetString("status") == "pending" {
-		return re.JSON(400, map[string]any{"message": "refused: a pending document stays in the review queue"})
 	}
 	result, err := ReclassifyOne(re.Request.Context(), re.App, s3, cfg, record)
 	if err != nil {
