@@ -1,6 +1,7 @@
 """timestamp filter implementation."""
 
 import logging
+from numbers import Number
 import requests
 import datetime
 from typing import Dict, Any, Optional
@@ -34,9 +35,13 @@ class TimestampFilter(Filter):
                         parsed_time = parsed_time.replace(year=datetime.datetime.now().year)
                     timestamp_value = int(parsed_time.replace(tzinfo=ZoneInfo(self.timezone)).timestamp())
                 else:
-                    timestamp_value = int(datetime.datetime.fromisoformat(timestamp_string).timestamp())
+                    if isinstance(timestamp_string, Number):
+                        timestamp_value = timestamp_string
+                    else:
+                        timestamp_value = int(datetime.datetime.fromisoformat(timestamp_string).timestamp())
             except Exception as e:
-                logger.error(f"Error parsing timestamp {timestamp_value} with format {self.timestamp_format}: {e}")
+                logger.error(f"Error parsing timestamp {timestamp_string} with format {self.timestamp_format}: {e}")
+                return None
 
             if timestamp_value >= log.get("fetcher-start-time", 0) and timestamp_value < log.get("fetcher-end-time", float('inf')):
                 logger.debug(f"Log timestamp {timestamp_value} is within the fetcher time range.")
