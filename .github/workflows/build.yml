@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repository: [archivist, rsync-server, recipe4reader, log-alert, immich-souvenirs, dnsupdater, webhook, restic-auto]
+        repository: [dmarc-reporter, archivist, rsync-server, recipe4reader, log-alert, immich-souvenirs, dnsupdater, webhook, restic-auto]
 
     steps:
       - name: Checkout
